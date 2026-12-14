@@ -8,7 +8,10 @@ version = "0.9.0"
 description = "A mock EDI trading partner: X12 and EDIFACT over AS2, with the whole order-to-cash choreography, over SQLite, with zero dependencies."
 readme = "README.md"
 requires-python = ">=3.8"
-license = { text = "MIT" }
+# No `license` key. setuptools stops reading `{ text = ... }` on 2027-02-18, and
+# the form that replaces it, `license = "MIT"`, needs setuptools 77, which does
+# not run on Python 3.8. The classifier below and the LICENSE file say it until
+# 3.8 is dropped.
 keywords = ["edi", "x12", "edifact", "as2", "mock", "850", "856", "810", "997",
             "orders", "desadv", "invoic", "edi-integration", "testing"]
 classifiers = [
