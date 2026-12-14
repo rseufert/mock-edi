@@ -43,8 +43,8 @@ jobs:
           # with no dependencies, nothing but this project's own code can
           # raise one, so the next removal is met while it is still a warning.
           - {os: ubuntu-latest, python: "3.14", warnings: error::DeprecationWarning}
-          - {os: macos-latest, python: "3.12"}
           - {os: windows-latest, python: "3.12"}
+          # macOS is in macos.yml, every night
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -193,7 +193,7 @@ jobs:
   # changing it there, or nothing can be merged.
   #
   # It exists because the jobs above cannot be required by name. The matrix
-  # generates "tests (py3.12 on macos-latest)" and its eight neighbours, and
+  # generates "tests (py3.12 on windows-latest)" and its seven neighbours, and
   # those names change whenever the matrix does.
   #
   # A job added to this workflow must be added to `needs:` below, or it can
