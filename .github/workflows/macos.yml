@@ -1,0 +1,40 @@
+name: macOS
+
+# The tests on macOS, every night and by hand.
+#
+# They used to run on every pull request, where `all checks passed` waited for them.
+# GitHub cancels a job that gets no runner in 15 minutes, and on 14 December
+# 2026 it was short of macOS runners, so pull requests with nothing wrong in
+# them could not be merged.
+#
+# A fault that only macOS shows is now found the night after it is merged. Run
+# this by hand before a release, or for a change to how the server starts.
+on:
+  schedule:
+    # 05:47 UTC, off the hour: GitHub delays scheduled runs at the top of one
+    - cron: "47 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: tests (py3.12 on macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Byte-compile every module
+        run: python -m compileall -q mockedi tests examples tools
+      - name: Run the test suite
+        run: python -X faulthandler -m unittest discover -s tests -v
+        env:
+          MOCKEDI_TEST_WATCHDOG: "600"

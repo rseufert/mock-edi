@@ -188,7 +188,8 @@ with `python3 -m unittest discover -s tests -v`, or a single surface with
 
 | File | What it is |
 | --- | --- |
-| `ci.yml` | Tests on nine Python and OS combinations, the documentation and changelog checks, the documented examples, a package build and install, and the container image. A last job, `all checks passed`, needs all of those and passes only when each did: it is the one check `main` requires, and its name is written into the ruleset. |
+| `ci.yml` | Tests on eight Python and OS combinations, the documentation and changelog checks, the documented examples, a package build and install, and the container image. A last job, `all checks passed`, needs all of those and passes only when each did: it is the one check `main` requires, and its name is written into the ruleset. |
+| `macos.yml` | The suite on macOS, Python 3.12, every night and by hand. Not on pull requests: GitHub cancels a job that gets no runner in 15 minutes, and a shortage of macOS runners blocked merges that had nothing wrong in them. |
 | `publish.yml` | Releases to PyPI with Trusted Publishing (OIDC, no stored token), after checking that the tag, `pyproject.toml` and the built wheel all agree. Run manually to rehearse against TestPyPI. The publish action is pinned to a commit. |
 
 ## `.github/`
