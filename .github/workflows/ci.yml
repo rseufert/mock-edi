@@ -28,9 +28,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # 3.8 is not in the tool cache on ubuntu-latest any more
+          # Neither 3.8 nor 3.9 is on ubuntu-latest any more: it became
+          # 26.04, and GitHub's versions manifest carries 3.9 only up to
+          # 24.04. `setup-python` reports that as a failure seven seconds
+          # in rather than as a missing version, so pin each one to an
+          # image that still has it. 3.10 goes the same way in its turn.
           - {os: ubuntu-22.04, python: "3.8"}
-          - {os: ubuntu-latest, python: "3.9"}
+          - {os: ubuntu-24.04, python: "3.9"}
           - {os: ubuntu-latest, python: "3.10"}
           - {os: ubuntu-latest, python: "3.11"}
           - {os: ubuntu-latest, python: "3.12"}
