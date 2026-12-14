@@ -18,8 +18,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A pull request that changes only Markdown skips the jobs below that say
+  # `if:`, and runs the tests on one Python (`test-docs`), because some tests
+  # read the documents. Everything else runs everything, and so does every
+  # push to main. The checkout is the merge of the pull request into its base,
+  # so the difference from its first parent is what the pull request changes.
+  scope:
+    name: what the change touches
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.files.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - id: files
+        name: Is it only documentation?
+        run: |
+          set -eu
+          DOCS_ONLY=false
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            CHANGED="$(git diff --name-only --no-renames HEAD^1 HEAD)"
+            echo "$CHANGED"
+            if [ -n "$CHANGED" ] && ! echo "$CHANGED" | grep -qv '\.md$'; then
+              DOCS_ONLY=true
+            fi
+          fi
+          echo "docs_only=$DOCS_ONLY" | tee -a "$GITHUB_OUTPUT"
+
   test:
     name: tests (py${{ matrix.python }} on ${{ matrix.os }})
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
     runs-on: ${{ matrix.os }}
     # The suite takes a minute or two. Without a limit, a hung test runs for
     # GitHub's default of six hours, and no log is served until it ends.
@@ -60,6 +91,26 @@ jobs:
           PYTHONWARNINGS: ${{ matrix.warnings }}
           MOCKEDI_TEST_WATCHDOG: "600"
 
+  test-docs:
+    name: tests, for a change to documents only
+    needs: scope
+    if: needs.scope.outputs.docs_only == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Byte-compile every module
+        run: python -m compileall -q mockedi tests examples tools
+      - name: Run the test suite
+        # The watchdog in tests/support.py fires well inside the job's limit,
+        # so a hang prints every thread's stack before anything is killed.
+        run: python -X faulthandler -m unittest discover -s tests -v
+        env:
+          MOCKEDI_TEST_WATCHDOG: "600"
+
   docs:
     name: documentation covers every file
     runs-on: ubuntu-latest
@@ -98,6 +149,8 @@ jobs:
 
   smoke:
     name: documented examples still work
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -170,6 +223,8 @@ jobs:
 
   docker:
     name: container image
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -200,7 +255,7 @@ jobs:
   # fail without stopping a merge. tests/test_workflows.py holds that.
   all-green:
     name: all checks passed
-    needs: [test, docs, smoke, package, docker]
+    needs: [scope, test, test-docs, docs, smoke, package, docker]
     # Without `always()`, this job is skipped when one it needs fails, and a
     # required check that was skipped counts as passed.
     if: always()
@@ -209,9 +264,22 @@ jobs:
     steps:
       - name: Every job this one needs succeeded
         env:
-          NEEDS: ${{ toJSON(needs) }}
-        # Anything but "success" fails it: failure, cancelled, and skipped,
-        # which is not a pass here either.
+          RESULTS: ${{ toJSON(needs) }}
         run: |
-          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          echo "$NEEDS" | jq -e 'all(.[]; .result == "success")' >/dev/null
+          set -eu
+          echo "$RESULTS"
+          python3 - <<'PY'
+          import json, os, sys
+          needs = json.loads(os.environ["RESULTS"])
+          # What the change leaves out is skipped, exactly that, and everything
+          # else succeeded. Anything skipped for another reason is a failure.
+          docs_only = needs["scope"]["outputs"].get("docs_only") == "true"
+          left_out = {"test", "smoke", "docker"} if docs_only else {"test-docs"}
+          bad = {name: job["result"] for name, job in needs.items()
+                 if job["result"] != ("skipped" if name in left_out else "success")}
+          if bad:
+              sys.exit("not passed: %s" % ", ".join(
+                  "%s %s" % pair for pair in sorted(bad.items())))
+          print("documentation only" if docs_only else "everything",
+                "ran, and all of it succeeded")
+          PY

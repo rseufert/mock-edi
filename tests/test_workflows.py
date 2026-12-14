@@ -8,8 +8,11 @@ a branch or a tag there can be moved by whoever holds that repository.
 The files are read as text. There is no YAML parser in the standard library,
 and these two rules need none.
 """
+import json
 import os
 import re
+import subprocess
+import sys
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -61,10 +64,40 @@ class TheJobThatMainRequires(unittest.TestCase):
     def test_it_keeps_the_name_the_ruleset_asks_for(self):
         self.assertIn("    name: all checks passed", self.jobs[REQUIRED])
 
-    def test_only_success_passes(self):
-        text = "\n".join(self.jobs[REQUIRED])
-        self.assertIn("toJSON(needs)", text)
-        self.assertIn('all(.[]; .result == "success")', text)
+    def passes(self, docs_only, **results):
+        """Whether the job's own script passes, every job having come to what
+        it should for such a change but for `results`."""
+        text = "\n".join(line[10:] for line in self.jobs[REQUIRED])
+        script = re.search(r"<<'PY'\n(.*?)\nPY\b", text, re.S).group(1)
+        given = {}
+        for name, lines in self.jobs.items():
+            if name == REQUIRED:
+                continue
+            idle = ("    if: needs.scope.outputs.docs_only %s 'true'"
+                    % ("!=" if docs_only else "==")) in lines
+            given[name] = {"result": "skipped" if idle else "success", "outputs": {}}
+        given["scope"]["outputs"]["docs_only"] = "true" if docs_only else "false"
+        for name, result in results.items():
+            given[name]["result"] = result
+        return subprocess.run([sys.executable, "-c", script],
+                              env=dict(os.environ, RESULTS=json.dumps(given)),
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              ).returncode == 0
+
+    def test_it_passes_when_what_the_change_calls_for_succeeded(self):
+        self.assertTrue(self.passes(docs_only=False))
+        self.assertTrue(self.passes(docs_only=True))
+
+    def test_anything_else_fails_it(self):
+        for docs_only in (False, True):
+            for name in set(self.jobs) - {REQUIRED}:
+                for result in ("failure", "cancelled"):
+                    with self.subTest(docs_only=docs_only, job=name, result=result):
+                        self.assertFalse(self.passes(docs_only, **{name: result}))
+        # A job skipped that this change does call for.
+        self.assertFalse(self.passes(False, test="skipped"))
+        self.assertFalse(self.passes(True, docs="skipped"))
+        self.assertFalse(self.passes(True, **{"test-docs": "skipped"}))
 
 
 class ActionsFromOutsideGitHub(unittest.TestCase):
