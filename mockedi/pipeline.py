@@ -558,6 +558,10 @@ class Pipeline:
         against (#116). Returns the PO number to archive it under, or "" for
         a refused one, which is no order's story.
 
+        A despatch may hold goods of several orders (#355): each is filed
+        with its own items, all of them or none, and the first is the one the
+        document is archived under.
+
         A document that is filed is also reconciled against the order (#126):
         where it disagrees goes on `message_report.disagreements`, which
         nothing that decides the 997 reads.
@@ -567,28 +571,39 @@ class Pipeline:
         """
         kind = message_report.kind
         document = SUPPLIER_DOCUMENTS[kind](message, dialect)
-        po_number = document.po_number
-        order = (documents.order_row(self.conn, po_number, partner["id"])
-                 if po_number else None)
-        if order is not None and order["direction"] == documents.PLACED:
-            receipt.filed.append({"kind": kind, "code": message.code,
-                                  "control": message.control, "order": po_number})
-            message_report.disagreements.extend(claims.record(
-                self.conn, partner, kind, message.code, message.control,
-                interchange_control, document))
-            self._promise_buyer_change(partner, kind, po_number)
+        each = [document]
+        if kind == schema.DESPATCH and len(document.orders) > 1:
+            each = [document.of_order(po_number) for po_number in document.orders]
+        unknown = [one.po_number for one in each
+                   if not self._placed_with(partner, one.po_number)]
+        if not unknown:
+            for one in each:
+                receipt.filed.append({"kind": kind, "code": message.code,
+                                      "control": message.control,
+                                      "order": one.po_number})
+                message_report.disagreements.extend(claims.record(
+                    self.conn, partner, kind, message.code, message.control,
+                    interchange_control, one))
+                self._promise_buyer_change(partner, kind, one.po_number)
             if kind == schema.DESPATCH:
                 numbers["shipment"] = document.shipment_id
             elif kind == schema.INVOICE:
                 numbers["invoice"] = document.invoice_number
                 numbers["shipment"] = document.shipment_id
-            return po_number
-        message_report.segments.append(
-            _unknown_order(message, dialect, po_number, partner["id"]))
+            return document.po_number
+        message_report.segments.extend(
+            _unknown_order(message, dialect, po_number, partner["id"])
+            for po_number in unknown)
         message_report.accepted = False
         if not any(code == "5" for code, _ in message_report.set_errors):
             message_report.set_errors.append(("5", "one or more segments in error"))
         return ""
+
+    def _placed_with(self, partner: Dict[str, Any], po_number: str) -> bool:
+        """Whether the mock placed this order with this supplier."""
+        order = (documents.order_row(self.conn, po_number, partner["id"])
+                 if po_number else None)
+        return order is not None and order["direction"] == documents.PLACED
 
     def _record(self, interchange_id: int, partner: Dict[str, Any], message,
                 message_report, dialect: str, reference: Optional[str] = None,
@@ -1811,11 +1826,16 @@ def _unknown_order(message, dialect: str, po_number: str,
     if dialect == "X12":
         tag, position = _X12_ORDER_REFERENCE[message.code]
         component = 0
-        found = message.find(tag)
+        named = [item for item in message.segments if item.tag == tag]
+        # A despatch may name several orders: the finding is at this one.
+        found = next((item for item in named if item.get(position) == po_number),
+                     named[0] if named else None)
     else:
         tag, position, component = "RFF", 1, 2
-        found = next((item for item in message.segments
-                      if item.tag == "RFF" and item.comp(1, 1) == "ON"), None)
+        named = [item for item in message.segments
+                 if item.tag == "RFF" and item.comp(1, 1) == "ON"]
+        found = next((item for item in named if item.comp(1, 2) == po_number),
+                     named[0] if named else None)
     if found is None:
         # 720 code 3, a mandatory segment missing: without it there is no
         # order to hold the document against.

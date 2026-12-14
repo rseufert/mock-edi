@@ -44,7 +44,7 @@ seen, rather than in a parameter to the seller's helpers.
 from __future__ import annotations
 
 import datetime
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 
@@ -267,11 +267,17 @@ class DespatchItem:
     quantity: Decimal = Decimal("0")
     uom: str = "EA"
     ordered: Decimal = Decimal("0")
+    po_number: str = ""                 # the order this item is under
 
 
 @dataclass
 class Despatch:
-    """What a seller says it has shipped: an 856, or a DESADV."""
+    """What a seller says it has shipped: an 856, or a DESADV.
+
+    One consignment may hold goods of several orders (#355). `orders` is
+    every order it names, in the order it names them and "" for one that
+    names none, `po_number` is the first, and each item has its own.
+    """
     shipment_id: str = ""
     # Three dates, and three fields: when the goods left (DTM 011, DTM+11),
     # when the notice was written (BSN03, DTM+137) and when they should
@@ -290,10 +296,17 @@ class Despatch:
     cartons: int = 0
     weight: Decimal = Decimal("0")
     items: List[DespatchItem] = field(default_factory=list)
+    orders: List[str] = field(default_factory=list)
 
     @property
     def total_quantity(self) -> Decimal:
         return sum((item.quantity for item in self.items), Decimal("0"))
+
+    def of_order(self, po_number: str) -> "Despatch":
+        """The consignment with one order's items only."""
+        return replace(self, po_number=po_number, orders=[po_number],
+                       items=[item for item in self.items
+                              if item.po_number == po_number])
 
 
 @dataclass
@@ -1710,13 +1723,15 @@ def _read_despatch_x12(message: Message) -> Despatch:
         if node["level"] == "S":
             _despatch_shipment_x12(node["segments"], despatch)
         elif node["level"] == "O":
-            _despatch_order_x12(node["segments"], despatch)
+            _despatch_order_x12(node, despatch)
 
     for node in nodes.values():
-        if node["level"] != "I" or not _under(nodes, node, "O"):
+        order = _above(nodes, node, "O") if node["level"] == "I" else None
+        if order is None:
             continue
         item = _despatch_item_x12(node["segments"])
         if item is not None:
+            item.po_number = order["po_number"]
             despatch.items.append(item)
     return despatch
 
@@ -1735,17 +1750,17 @@ def _hl_nodes(message: Message) -> Dict[str, Dict[str, Any]]:
     return nodes
 
 
-def _under(nodes: Dict[str, Dict[str, Any]], node: Dict[str, Any],
-           level: str) -> bool:
-    """Whether any ancestor of this node is at `level`."""
+def _above(nodes: Dict[str, Dict[str, Any]], node: Dict[str, Any],
+           level: str) -> Optional[Dict[str, Any]]:
+    """The nearest ancestor of this node at `level`, or None."""
     seen = set()
     parent = nodes.get(node["parent"])
     while parent is not None and parent["id"] not in seen:
         if parent["level"] == level:
-            return True
+            return parent
         seen.add(parent["id"])
         parent = nodes.get(parent["parent"])
-    return False
+    return None
 
 
 def _despatch_shipment_x12(segments: Sequence[Seg], despatch: Despatch) -> None:
@@ -1770,11 +1785,15 @@ def _despatch_shipment_x12(segments: Sequence[Seg], despatch: Despatch) -> None:
                                            or despatch.estimated_delivery)
 
 
-def _despatch_order_x12(segments: Sequence[Seg], despatch: Despatch) -> None:
-    for item in segments:
+def _despatch_order_x12(node: Dict[str, Any], despatch: Despatch) -> None:
+    node["po_number"] = ""
+    for item in node["segments"]:
         if item.tag == "PRF":
-            despatch.po_number = item.get(1) or despatch.po_number
-            despatch.ordered_on = parse_date(item.get(4)) or despatch.ordered_on
+            node["po_number"] = item.get(1) or node["po_number"]
+            despatch.ordered_on = despatch.ordered_on or parse_date(item.get(4))
+    if node["po_number"] not in despatch.orders:
+        despatch.orders.append(node["po_number"])
+    despatch.po_number = despatch.orders[0]
 
 
 def _despatch_item_x12(segments: Sequence[Seg]) -> Optional[DespatchItem]:
@@ -2088,6 +2107,7 @@ def _read_despatch_edifact(message: Message) -> Despatch:
     order_reference = _edifact_rff(header, "ON")
     if order_reference is not None:
         despatch.po_number = order_reference.comp(1, 2)
+    unplaced = []
     tracking = _edifact_rff(header, "CN")
     if tracking is not None:
         despatch.tracking = tracking.comp(1, 2)
@@ -2118,13 +2138,27 @@ def _read_despatch_edifact(message: Message) -> Despatch:
             # RFF+ON carries the order line in 1156, which is the buyer's own
             # line number and better than the position in the despatch.
             line = reference.comp(1, 3)
-        despatch.items.append(DespatchItem(
+        read = DespatchItem(
             line=line,
             sku=_pick(ids, SKU_QUALIFIERS) or _spare_sku(ids),
             upc=_pick(ids, UPC_QUALIFIERS),
             quantity=shipped,
             uom=_edifact_unit_back(unit),
-        ))
+            # The order in the line's own RFF+ON, or else the header's.
+            po_number=((reference.comp(1, 2) if reference is not None else "")
+                       or despatch.po_number),
+        )
+        if reference is None or not reference.comp(1, 3):
+            unplaced.append(read)
+        despatch.items.append(read)
+    despatch.orders = list(dict.fromkeys(
+        item.po_number for item in despatch.items)) or [despatch.po_number]
+    despatch.po_number = despatch.orders[0]
+    if len(despatch.orders) > 1:
+        # The position in a despatch of several orders is no order's line
+        # number: such an item is found on its order by what it is.
+        for item in unplaced:
+            item.line = ""
     return despatch
 
 

@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 from typing import Dict, List, Tuple
 
-from .. import db
+from .. import claims, db
 from . import first, flag, limit, route, yes_or_no
 
 
@@ -85,13 +85,14 @@ def _document_query(query: Dict[str, List[str]]) -> str:
     if first(query, "code"):
         clauses.append("code = ?")
     if first(query, "reference"):
-        clauses.append("reference = ?")
+        clauses.append("(reference = ? OR %s)" % claims.ALSO_ABOUT)
     where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-    return ("SELECT * FROM transaction_set%s ORDER BY id DESC LIMIT %d"
+    return ("SELECT * FROM transaction_set t%s ORDER BY id DESC LIMIT %d"
             % (where, limit(query)))
 
 
 def _document_params(query: Dict[str, List[str]]) -> List[str]:
+    # The reference is asked twice: see the clause it fills.
     return [first(query, name) for name in
-            ("direction", "partner", "kind", "code", "reference")
+            ("direction", "partner", "kind", "code", "reference", "reference")
             if first(query, name)]

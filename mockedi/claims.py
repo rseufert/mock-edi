@@ -136,6 +136,16 @@ def record(conn, partner: Dict[str, Any], kind: str, code: str, control: str,
     return received.found
 
 
+# Whether a transaction set `t` is also about an order other than the one it is
+# archived under: a despatch of several orders made claims on each (#355).
+# Takes the PO number.
+ALSO_ABOUT = ("EXISTS (SELECT 1 FROM supplier_claim c JOIN interchange e"
+              " ON e.id = t.interchange_id WHERE t.direction = 'in'"
+              " AND c.partner = t.partner AND c.po_number = ? AND c.code = t.code"
+              " AND c.control = t.control AND c.interchange = e.control"
+              " AND t.reference != '')")
+
+
 def derive(conn, partner_id: str, po_number: str) -> None:
     """Recompute a placed order's confirmed, shipped and invoiced from its claims.
 
