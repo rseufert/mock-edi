@@ -1,8 +1,9 @@
 # GitHub settings
 
-The settings `mock-sap`, `mock-edi` and `mock-bank` are kept at, and the reason
-for each. This file is identical in all three repositories, so a diff between
-any two copies is drift.
+The settings `mock-sap`, `mock-edi`, `mock-bank`, `mock-einvoice` and `mock-acme`
+are kept at, and the reason for each. This file is identical in all five
+repositories, so a diff between any two copies is drift. `acme-treasury` is kept
+at the same settings, and its own `docs/GITHUB.md` says only where it differs.
 
 It is about the repository, not the code: what GitHub itself is configured to
 allow. The reasons all come back to the same two facts. These are packages
@@ -21,10 +22,17 @@ for good — the only remedy is yanking it and burning the number.
 | --- | --- | --- |
 | `pypi` environment: deployment branches and tags | `v*` tags only | `publish.yml` runs `on: release: published` **and** `workflow_dispatch`. The only thing keeping a manual dispatch away from PyPI is the job's own `if: github.event_name == 'release'`, one line in a file any pull request can change; this makes it a setting as well. |
 | `pypi` environment: required reviewers | the maintainer | Trusted Publishing has no API token, which is the point — but it also means there is no token to revoke once something is wrong. This is the only place a second deliberate act can be required, and reviewing your own deployment is not theatre: it turns a mis-click into a prompt. |
-| Tag ruleset on `v*` | no deletion, no non-fast-forward | A PyPI version and its release page are keyed to a tag. A tag that moves leaves the published artifact pointing at history that no longer produced it, and because the version cannot be re-uploaded, that cannot be corrected afterwards. |
+| Tag ruleset on `v*` | no deletion, no non-fast-forward, no update | Without the third, **Restrict updates**, a tag can still be moved forward to a later commit. A PyPI version and its release page are keyed to a tag. A tag that moves leaves the published artifact pointing at history that no longer produced it, and because the version cannot be re-uploaded, that cannot be corrected afterwards. |
 | `pypa/gh-action-pypi-publish` | pinned to a commit SHA | It is the only third-party action that runs with `id-token: write`. `@release/v1` is a branch: whatever is on it at the time is what gets the OIDC token. |
 | Actions allowed | `selected` — `actions/*` and the publish action | `all` means any action at any version may run in a repository that can publish to PyPI. |
 | `GITHUB_TOKEN` default permissions | read | Already the case everywhere. A workflow that needs to write asks for it in its own `permissions:` block, where it is visible in review. |
+
+## Reporting a vulnerability
+
+| Setting | Required | Why |
+| --- | --- | --- |
+| Private vulnerability reporting | on | Strangers install these. Without it the only way to report something is a public issue. |
+| `SECURITY.md` | present | It says what counts as a vulnerability in a test double, which is not what a scanner expects, and points at the private route. |
 
 ## `main`
 
@@ -38,7 +46,7 @@ for good — the only remedy is yanking it and burning the number.
 
 | Setting | Required | Why |
 | --- | --- | --- |
-| Merge method | exactly one, per the table below | Both repositories that wrote down a rule gave a reason for it. The setting should make the rule true rather than leave it to memory. |
+| Merge method | exactly one, per the table below | The reason is written in each repository's `CONTRIBUTING.md`. The setting should make the rule true rather than leave it to memory. |
 | Delete branch on merge | on | A merged branch is finished. Keeping it means `git branch -r` stops being a list of work in progress. |
 | Allow auto-merge | on | "Merge it when green" becomes a setting instead of a vigil: set it once and CI merges, rather than someone watching checks. |
 | Allow update branch | on | Bring a stale pull request up to date without a local merge and a push. |
@@ -48,17 +56,18 @@ for good — the only remedy is yanking it and burning the number.
 
 ## What is deliberately not uniform
 
-The merge method. Both repositories that documented one cite the *same* fact —
-a squash writes a new commit, so a squashed branch never becomes an ancestor of
+The merge method. `mock-edi` and the others cite the *same* fact — a squash writes a new commit, so a squashed branch never becomes an ancestor of
 `main` and `git branch --merged` will not list it — and draw opposite
 conclusions from it. That is a judgement about history, and it is settled per
 repository, not here.
 
 | Repository | Merge method | Where the reason is written |
 | --- | --- | --- |
-| `mock-sap` | squash | **Nowhere yet.** It is the practice — every merge to `main`, including the one outside contribution taken so far — but no file states it or gives the reason. Until it is written into `CONTRIBUTING.md`, it is a habit, and this table is the only place it is recorded. |
+| `mock-sap` | squash | `CONTRIBUTING.md` |
 | `mock-edi` | merge commit | `CONTRIBUTING.md` — squash and rebase are switched off so the rule cannot be bypassed by habit |
 | `mock-bank` | squash | `CONTRIBUTING.md` |
+| `mock-einvoice` | squash | `CONTRIBUTING.md` |
+| `mock-acme` | squash | `CONTRIBUTING.md` |
 
 The rule this file does impose is that whichever one a repository chose, the
 other two are **switched off**. A documented convention that the settings still
@@ -90,15 +99,20 @@ Settings drift silently and nothing in CI can see them, so this is the only
 check there is:
 
 ```bash
-for r in mock-sap mock-edi mock-bank; do
+for r in mock-sap mock-edi mock-bank mock-einvoice mock-acme; do
   echo "== $r"
   gh api repos/rseufert/$r --jq '"  squash=\(.allow_squash_merge) commit=\(.allow_merge_commit) rebase=\(.allow_rebase_merge)",
     "  automerge=\(.allow_auto_merge) delbranch=\(.delete_branch_on_merge) updatebranch=\(.allow_update_branch)"'
   gh api repos/rseufert/$r/rulesets --jq '.[] | "  ruleset: \(.name) target=\(.target) \(.enforcement)"'
+  for id in $(gh api repos/rseufert/$r/rulesets --jq '.[].id'); do
+    gh api repos/rseufert/$r/rulesets/$id --jq '"  \(.name): \([.rules[].type] | join(", "))"'
+  done
+  gh api repos/rseufert/$r/private-vulnerability-reporting --jq '"  private reporting: \(.enabled)"'
   gh api repos/rseufert/$r/environments --jq '.environments[] | "  env: \(.name) rules=\(.protection_rules | length)"'
   gh api repos/rseufert/$r/actions/permissions --jq '"  actions: \(.allowed_actions // "all")"'
 done
 ```
 
 A `pypi` environment with `rules=0`, or a ruleset reading `disabled`, is the
-same as not having it.
+same as not having it. The ruleset on `v*` tags has three rules: `deletion`,
+`non_fast_forward` and `update`.
