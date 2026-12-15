@@ -496,8 +496,15 @@ def _isa_value(element: "schema.Element", value: str) -> str:
     Read off the dictionary's declaration of the element: its codes, or its
     type. The note code is the width check's, which is the standard's code for
     an invalid value of that element (TA105, I18).
+
+    The version, ISA12, is held to its shape and not to the dictionary's two
+    codes: those are what the mock writes, and the standard's list is much
+    longer. `00400` with a 004010 group is a legal envelope real senders write.
     """
-    if element.codes:
+    if element.ref == "I11":
+        if not (value.isascii() and value.isdigit()):
+            return "which is not a version number: five digits, as 00401"
+    elif element.codes:
         if value not in element.codes:
             return "which is not one of %s" % ", ".join(sorted(element.codes))
     elif element.type == "DT":
