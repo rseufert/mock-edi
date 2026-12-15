@@ -1448,7 +1448,9 @@ its `IEA`, rejects the whole interchange, and the answer is a `TA1` with
 back whenever `ISA14 = 1` asks for one - `kind=interchange-acknowledgment` in
 the mailbox. An `ISA` element off its fixed width is noted (`TA104 = E`) but
 the interchange is still read; that is the mock's choice, since receivers
-differ. On the EDIFACT side a `UNZ` that miscounts, names another interchange
+differ. So is a date, time, version, `ISA14` or `ISA15` of the right width that
+is not one: `ISA09` `ABCDEF` is note code `014`, and the others are `015`, `017`,
+`019` and `020` ([#359](https://github.com/rseufert/mock-edi/issues/359)). On the EDIFACT side a `UNZ` that miscounts, names another interchange
 or never arrives rejects the interchange in the CONTRL's `UCI`, with `0085`
 codes 29, 28 and 13.
 

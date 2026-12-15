@@ -34,6 +34,7 @@ and the mock would rather leave them out than pretend.
 from __future__ import annotations
 
 import dataclasses
+import datetime
 import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -343,6 +344,10 @@ def validate_message(message: Message, dialect: str,
 # The envelope - what a truncated file or a renumbering batch tool gets wrong
 # ---------------------------------------------------------------------------
 
+# The ISA elements whose value is checked, not only their width (#359): the
+# date, the time, the version, whether a TA1 is asked for, and the usage.
+_ISA_VALUES = (9, 10, 12, 14, 15)
+
 # TA105 for an ISA element of the wrong width, by position. ISA16 is left out:
 # it *is* the component separator, and one character by construction.
 _ISA_NOTE = {1: "010", 2: "011", 3: "012", 4: "013", 5: "005", 6: "006",
@@ -413,6 +418,12 @@ def _check_x12_envelope(interchange: Interchange, report: InterchangeReport) -> 
                 code=code, tag="ISA", position=position, severity=ERROR,
                 note="ISA%02d is %d characters, it is fixed at %d"
                      % (position, len(value), element.max_len)))
+        elif element is not None and position in _ISA_VALUES:
+            wrong = _isa_value(element, value)
+            if wrong:
+                findings.append(EnvelopeFinding(
+                    code=code, tag="ISA", position=position, severity=ERROR,
+                    note="ISA%02d is %r, %s" % (position, value, wrong)))
 
     explicit = [g for g in interchange.groups if not g.implicit]
     if not explicit and not _is_acknowledgment_only(interchange):
@@ -477,6 +488,36 @@ def _check_x12_envelope(interchange: Interchange, report: InterchangeReport) -> 
             note="%s says interchange control number %s, %s says %s"
                  % (said.label, trailer.get(said.position) or "(empty)",
                     said.header_label, given)))
+
+
+def _isa_value(element: "schema.Element", value: str) -> str:
+    """Why an ISA value of the right width is still not one, or "".
+
+    Read off the dictionary's declaration of the element: its codes, or its
+    type. The note code is the width check's, which is the standard's code for
+    an invalid value of that element (TA105, I18).
+    """
+    if element.codes:
+        if value not in element.codes:
+            return "which is not one of %s" % ", ".join(sorted(element.codes))
+    elif element.type == "DT":
+        if not _calendar_day(value):
+            return "which is not a date as YYMMDD"
+    elif element.type == "TM":
+        if not (value.isascii() and value.isdigit()
+                and int(value[:2]) < 24 and int(value[2:]) < 60):
+            return "which is not a time as HHMM"
+    return ""
+
+
+def _calendar_day(value: str) -> bool:
+    if not (value.isascii() and value.isdigit()):
+        return False
+    try:
+        datetime.datetime.strptime(value, "%y%m%d")
+    except ValueError:
+        return False
+    return True
 
 
 def _check_edifact_envelope(interchange: Interchange,
