@@ -25,6 +25,12 @@ def as2_inbound(h) -> Tuple[int, int]:
         return h.text(400, "this endpoint expects AS2 headers; POST to "
                            "/edi for a plain interchange")
 
+    if not inbound.sender:
+        # RFC 4130 requires it, and without it the interchange's sender could
+        # not be checked against it: leaving it out would get round #361.
+        return _mdn(h, inbound, body, as2.ERROR,
+                    "AS2-From is missing; it names the sender, and has to be "
+                    "the interchange's sender.")
     if inbound.secured:
         # Said plainly rather than mangled: see the note in as2.py.
         return _mdn(h, inbound, body, as2.UNSUPPORTED,
@@ -65,6 +71,7 @@ def as2_inbound(h) -> Tuple[int, int]:
     mic = as2.mic(body, inbound.micalg) if body else ""
     receipts = h.mock.pipeline.receive(
         body, transport="as2", message_id=inbound.message_id, mic=mic,
+        as2_from=inbound.sender,
         charset=charsets.from_content_type(h.headers.get("Content-Type", "")))
     if not any(receipt.ok for receipt in receipts):
         return _mdn(h, inbound, body, as2.ERROR, receipts[0].error)

@@ -865,6 +865,15 @@ Name a `Receipt-Delivery-Option` and the response is `202` with the MDN posted
 back to that URL instead, carrying the headers it was built with — including
 the MIME boundary, without which no MIME library can read it.
 
+`AS2-From` is required, as RFC 4130 has it, and has to be the interchange's sender, since a partner's AS2 id here is
+its interchange id. One that is not is refused in the MDN and the interchange
+is not read ([#361](https://github.com/rseufert/mock-edi/issues/361)). The
+other way round, a document the mock posts is `delivered` only when the
+partner's MDN says `processed` (or `processed/warning`) and its
+`Received-Content-MIC`, if it gives one, is the digest of what was sent. A
+`failed` or `processed/error` receipt, or a MIC for something else, leaves it
+`failed` with the reason in the outbox.
+
 **S/MIME is deliberately not implemented.** Signing and encrypting AS2
 payloads needs certificates and a cryptography library, and this project has no
 dependencies on purpose. A message that arrives encrypted or signed is refused
