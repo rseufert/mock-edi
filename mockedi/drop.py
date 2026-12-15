@@ -222,7 +222,21 @@ class DropBox:
             return Scanned(name=name, ok=False, error=str(error))
 
         with self.lock:
-            receipts = self.pipeline.receive(payload, transport="drop")
+            try:
+                receipts = self.pipeline.receive(payload, transport="drop")
+            except Exception as error:
+                # A fault in the mock, not in the file: it is still filed away
+                # and reported, so it is not left as `.processing` with nothing
+                # anywhere to say so (#358).
+                result = Scanned(name=name, ok=False,
+                                 error="the mock failed reading it: %s: %s"
+                                       % (type(error).__name__, error))
+                receipts = None
+        if receipts is None:
+            result.moved_to = self._file_away(working, name, FAILED)
+            if result.moved_to.startswith(NOT_MOVED):
+                self._remember_stuck(working, path, name, result.moved_to)
+            return result
 
         # A dropped file may hold several interchanges. It is filed as
         # processed only when every one of them was read: a file with one bad

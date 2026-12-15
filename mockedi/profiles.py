@@ -98,6 +98,13 @@ def check(partner: Dict[str, Any], body: Any) -> Profile:
     problems: List[str] = []
     if not isinstance(body, dict):
         raise Invalid(["a profile is a JSON object with a name and sets"])
+    nulls = list(_nulls(body, ""))
+    if nulls:
+        # Every check below reads a null as "not given", so it was stored, and
+        # the walk that applies the guide met it on the next document: a 500
+        # for everything that partner sent (#357).
+        raise Invalid(["%s is null; leave it out to say nothing about it" % where
+                       for where in nulls])
     unknown = sorted(set(body) - {"name", "sets"})
     if unknown:
         problems.append("unknown field%s %s; a profile has name and sets"
@@ -124,6 +131,18 @@ def check(partner: Dict[str, Any], body: Any) -> Profile:
     if problems:
         raise Invalid(problems)
     return Profile(partner=partner["id"], name=name.strip(), sets=sets)
+
+
+def _nulls(value: Any, where: str):
+    """The path of every null in a profile, as `sets/850/loops/PO1/repeat`."""
+    if value is None:
+        yield where or "the profile"
+    elif isinstance(value, dict):
+        for key, inner in value.items():
+            yield from _nulls(inner, "%s/%s" % (where, key) if where else str(key))
+    elif isinstance(value, list):
+        for index, inner in enumerate(value):
+            yield from _nulls(inner, "%s[%d]" % (where, index))
 
 
 def _normalise(definition: schema.TransactionSet, spec: Any) -> Any:

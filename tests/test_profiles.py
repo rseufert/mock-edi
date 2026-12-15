@@ -209,6 +209,17 @@ class AProfileMayNotWiden(MockServerCase):
         self.assertRefused({"850": {"require": ["PO4"]}}, "PO4 is nowhere",
                            "PO1/PO4")
 
+    def test_a_null_is_refused_and_named(self):
+        """It was stored, and every document from the partner was a 500 (#357)."""
+        self.assertRefused({"850": {"loops": {"PO1": {"repeat": None}},
+                                    "segments": {"PO1": {"elements": {"3": {"codes": None}}}},
+                                    "require": [None]}},
+                           "sets/850/loops/PO1/repeat is null",
+                           "sets/850/segments/PO1/elements/3/codes is null",
+                           "sets/850/require[0] is null")
+        status, _h, _data = self.get("/_mock/partners/ACME/profile")
+        self.assertEqual(status, 404)
+
     def test_every_problem_is_named_at_once(self):
         status, _h, data = self.put({"850": {"forbid": ["BEG"], "oops": 1},
                                      "999X": {}})
