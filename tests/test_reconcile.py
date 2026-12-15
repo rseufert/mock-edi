@@ -278,9 +278,17 @@ class AcknowledgingWithATA1(MockServerCase):
                           for a in answer["acknowledged"]],
                          [("855", "rejected", True)])
         self.assertEqual(self.status("855"), "rejected")
-        self.assertIn("022", self.get("/_mock/documents?direction=out&code=855")[2][0]["ack_note"])
+        self.assertIn("022 Invalid Control Structure",
+                      self.get("/_mock/documents?direction=out&code=855")[2][0]["ack_note"])
         _status, _headers, rows = self.get("/_mock/unacknowledged")
         self.assertNotIn("855", [row["code"] for row in rows])
+
+    def test_a_ta104_that_is_not_a_e_or_r_rejects_nothing(self):
+        for verdict in ("M", "X", "a", ""):
+            with self.subTest(verdict=verdict):
+                answer = self.ta1("855", verdict)
+                self.assertIn("no verdict", answer["acknowledged"][0]["note"])
+                self.assertEqual(self.status("855"), "")
 
     def test_one_for_an_interchange_never_sent_is_kept_unmatched(self):
         control = _next_control(9)

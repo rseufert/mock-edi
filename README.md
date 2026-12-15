@@ -1340,7 +1340,10 @@ interchange `TA101` names ([#360](https://github.com/rseufert/mock-edi/issues/36
 A `TA104` of `R` rejects every set that interchange carried, with `TA105`'s
 note. An `A` or `E` says only that the envelope was read, so the sets are named
 in the answer and left for a 997: a `TA1` arriving after a rejecting 997 does
-not undo the rejection.
+not undo the rejection. Otherwise the last word wins: a rejecting `TA1` after an
+accepting 997 leaves the sets rejected, and an accepting 997 after a rejecting
+`TA1` leaves them accepted. A `TA104` other than `A`, `E` or `R` is no verdict,
+and changes nothing.
 
 An acknowledgment naming something the mock never sent comes back
 `"matched": false` rather than being silently dropped — it is real and common,

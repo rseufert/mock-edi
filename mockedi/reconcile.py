@@ -55,6 +55,8 @@ X12_VERDICTS = {
     "W": REJECTED,
     "X": REJECTED,
 }
+# I17 (TA104): the interchange's own three. A, E: the envelope was read.
+TA1_VERDICTS = {"A": ACCEPTED, "E": ACCEPTED_WITH_ERRORS, "R": REJECTED}
 # EDIFACT 0083, in CONTRL.
 EDIFACT_VERDICTS = {"7": ACCEPTED, "8": ACCEPTED, "4": REJECTED, "2": REJECTED}
 
@@ -115,6 +117,10 @@ def apply_ta1(conn: sqlite3.Connection, partner: str, ta1: Seg) -> List[Matched]
     control, verdict, code = ta1.get(1), ta1.get(4), ta1.get(5)
     note = "TA1 for interchange %s: %s %s" % (
         control, code, schema.INTERCHANGE_NOTE_CODES.get(code, "no detail"))
+    if verdict not in TA1_VERDICTS:
+        # TA104 has three values, not the 997's seven: anything else is no
+        # verdict at all, and rejects nothing.
+        note += "; TA104 %r is not A, E or R, so it is no verdict" % verdict
     rows = [row for row in db.rows(
         conn,
         "SELECT t.* FROM transaction_set t JOIN interchange i"
@@ -124,10 +130,10 @@ def apply_ta1(conn: sqlite3.Connection, partner: str, ta1: Seg) -> List[Matched]
         % ", ".join("?" for _ in ACKNOWLEDGMENT_KINDS),
         [partner] + list(ACKNOWLEDGMENT_KINDS))
         if _same_interchange(conn, row["interchange_id"], control)]
-    rejected = X12_VERDICTS.get(verdict) == REJECTED
+    rejected = verdict == "R"
     if not rows:
         return [Matched(code="", control="", group_control=control, verdict=verdict,
-                        status=X12_VERDICTS.get(verdict, ""), note=note,
+                        status=TA1_VERDICTS.get(verdict, ""), note=note,
                         covers=INTERCHANGE)]
     out = []
     for row in rows:
