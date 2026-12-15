@@ -161,6 +161,19 @@ class Filed(BuyingCase):
         self.check(NORDIC, sent_edifact(ONE, TWO), "DESADV",
                    {"Content-Type": "application/edifact"})
 
+    def test_the_same_file_again_is_refused_and_on_neither_order(self):
+        """Only what was taken is on an order, though the numbers are the same."""
+        self.place(NORTHWIND)
+        text = sent_x12(ONE, TWO)
+        self.assertTrue(self.send(text)["accepted"])
+        self.assertFalse(self.send(text)["accepted"])
+        for po_number in ("PO-1", "PO-2"):
+            events = self.get("/_mock/orders/%s/timeline" % po_number)[2]["events"]
+            self.assertEqual([e["accepted"] for e in events
+                              if e["event"] == "received" and e["code"] == "856"], [True])
+            found = self.get("/_mock/documents?direction=in&reference=" + po_number)[2]
+            self.assertEqual(len(found), 1)
+
     def test_one_order_never_placed_refuses_all_of_it_and_is_the_one_named(self):
         self.place(NORTHWIND)
         summary = self.send(sent_x12(ONE, ("PO-NEVER", TWO[1])))
