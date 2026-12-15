@@ -151,15 +151,18 @@ def _group_code(messages: Sequence[MessageReport]) -> str:
     return "E"
 
 
-def _position(element) -> str:
+def _position(element):
     """AK401 is the element's position; a composite adds its component position.
 
     X12 writes that as a composite of its own, C030, so `2>1` is component 1
     of element 2 - which is how an EDIFACT document converted to X12 reports a
-    bad component.
+    bad component. It is given to the writer as two components, which it joins
+    with the interchange's own separator: written as one text, the writer
+    treated the separator inside it as data and replaced it, and the 997 failed
+    the mock's own validation (#356).
     """
     if element.component:
-        return "%d>%d" % (element.position, element.component)
+        return [str(element.position), str(element.component)]
     return str(element.position)
 
 

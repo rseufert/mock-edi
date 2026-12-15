@@ -85,6 +85,30 @@ class FunctionalAcknowledgment(unittest.TestCase):
         ak4 = [s for s in by_tag(segments, "AK4") if s.get(4) == "ten"]
         self.assertEqual(ak4[0].get(3), "6")        # invalid character
 
+    def test_a_fault_in_a_composite_is_written_as_a_composite(self):
+        """`AK4*5>1`, and the 997 passes the mock's own validation (#356).
+
+        It was `5 1`: the position went to the writer as one text, and the
+        writer replaced the separator inside it.
+        """
+        body = [seg("BCH", "04", "SA", "4500000001", "", "1", "20260924", "",
+                    "", "", "", "20260925"),
+                seg("POC", "1", "CA", "60", "", "XX", "12.50", "", "VP", "WIDGET-001"),
+                seg("CTT", "1")]
+        interchange = x12.wrap([x12.message("860", "0001", body)], "ACME",
+                               "MOCKEDI", "1", "1", "PC")
+        report = validate.validate(interchange)
+        segments = []
+        for functional_id, group_control, version, messages in ack.group_reports(interchange, report):
+            segments.extend(ack.functional_acknowledgment(functional_id, group_control,
+                                                          version, messages))
+        self.assertIn(["5", "1"], [s.elements[0] for s in by_tag(segments, "AK4")])
+        text = x12.render(x12.wrap([x12.message("997", "0001", segments)], "MOCKEDI",
+                                   "ACME", "2", "2", "FA"))
+        self.assertIn("AK4*5>1*355*7*XX~", text)
+        again = validate.validate(x12.parse(text))
+        self.assertTrue(again.clean, again)
+
     def test_ak3_carries_the_loop_identifier(self):
         segments, _report = x12_997(BAD)
         po1 = [s for s in by_tag(segments, "AK3") if s.get(1) == "PO1"][0]
