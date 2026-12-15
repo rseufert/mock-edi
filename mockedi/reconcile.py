@@ -101,6 +101,59 @@ def apply(conn: sqlite3.Connection, partner: str, dialect: str,
     return out
 
 
+def apply_ta1(conn: sqlite3.Connection, partner: str, ta1: Seg) -> List[Matched]:
+    """Record a partner's TA1 against the interchange it names (#360).
+
+    TA101 is the control number of the interchange the mock sent. A TA1
+    answers that envelope and nothing inside it, so the two verdicts are read
+    differently. `R` means the envelope was refused and no set in it was read:
+    every set it carried is rejected, as a rejecting `UCI` rejects them. `A`
+    or `E` means only that the envelope was read; whether each set was is a
+    997's to say, so the sets are named and left as they are - otherwise a
+    TA1 arriving after a rejecting 997 would mark the rejected sets accepted.
+    """
+    control, verdict, code = ta1.get(1), ta1.get(4), ta1.get(5)
+    note = "TA1 for interchange %s: %s %s" % (
+        control, code, schema.INTERCHANGE_NOTE_CODES.get(code, "no detail"))
+    rows = [row for row in db.rows(
+        conn,
+        "SELECT t.* FROM transaction_set t JOIN interchange i"
+        " ON i.id = t.interchange_id"
+        " WHERE t.direction = 'out' AND t.partner = ? AND t.dialect = 'X12'"
+        " AND t.kind NOT IN (%s) ORDER BY t.id"
+        % ", ".join("?" for _ in ACKNOWLEDGMENT_KINDS),
+        [partner] + list(ACKNOWLEDGMENT_KINDS))
+        if _same_interchange(conn, row["interchange_id"], control)]
+    rejected = X12_VERDICTS.get(verdict) == REJECTED
+    if not rows:
+        return [Matched(code="", control="", group_control=control, verdict=verdict,
+                        status=X12_VERDICTS.get(verdict, ""), note=note,
+                        covers=INTERCHANGE)]
+    out = []
+    for row in rows:
+        item = Matched(code=row["code"], control=row["control"],
+                       group_control=row["group_control"], verdict=verdict,
+                       status=REJECTED if rejected else "",
+                       note=note if rejected else
+                       note + "; the envelope was read, and the sets in it wait "
+                              "for a 997")
+        if rejected:
+            _record(conn, partner, "X12", item)
+        else:
+            item.document_id, item.reference = int(row["id"]), row["reference"]
+        out.append(item)
+    return out
+
+
+def _same_interchange(conn: sqlite3.Connection, interchange_id: int,
+                      control: str) -> bool:
+    row = db.one(conn, "SELECT control FROM interchange WHERE id = ?", (interchange_id,))
+    left, right = (row["control"] if row else "").strip(), (control or "").strip()
+    if left.isdigit() and right.isdigit():
+        return int(left) == int(right)
+    return bool(left) and left == right
+
+
 # ---------------------------------------------------------------------------
 # Reading
 # ---------------------------------------------------------------------------

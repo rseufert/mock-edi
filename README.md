@@ -1335,6 +1335,13 @@ of that functional group with `AK901`'s verdict (only sets of the group `AK101`
 names — an `AK1*PR` answers 855s), and a CONTRL with `UCI` and no `UCM` marks
 every message in the interchange it quotes.
 
+A partner's `TA1` is read too, in an interchange of its own, and matched to the
+interchange `TA101` names ([#360](https://github.com/rseufert/mock-edi/issues/360)).
+A `TA104` of `R` rejects every set that interchange carried, with `TA105`'s
+note. An `A` or `E` says only that the envelope was read, so the sets are named
+in the answer and left for a 997: a `TA1` arriving after a rejecting 997 does
+not undo the rejection.
+
 An acknowledgment naming something the mock never sent comes back
 `"matched": false` rather than being silently dropped — it is real and common,
 and usually evidence of the bug you are looking for.
