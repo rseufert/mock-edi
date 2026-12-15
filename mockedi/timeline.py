@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List, Optional
 
-from . import db, reconcile, schema
+from . import claims, db, reconcile, schema
 
 # Within one second, the order things must have happened in - for rows
 # written before the sequence existed. Timestamps are second-precision on
@@ -91,8 +91,9 @@ def _documents(conn, po_number: str, partner_id: str,
                    " i.payload AS payload"
                    " FROM transaction_set t"
                    " LEFT JOIN interchange i ON i.id = t.interchange_id"
-                   " WHERE t.partner = ? AND t.reference = ? ORDER BY t.id",
-                   (partner_id, po_number))
+                   " WHERE t.partner = ? AND (t.reference = ? OR %s)"
+                   " ORDER BY t.id" % claims.ALSO_ABOUT,
+                   (partner_id, po_number, po_number))
     envelopes = {row["envelope"] for row in rows if row["envelope"]}
     if envelopes:
         marks = ",".join("?" * len(envelopes))
@@ -124,7 +125,7 @@ def _documents(conn, po_number: str, partner_id: str,
             "findings": findings,
             "document": int(row["id"]),
         }
-        event.update(_carries(row))
+        event.update(_carries(row, po_number))
         if row["direction"] == "out":
             if row["kind"] not in reconcile.ACKNOWLEDGMENT_KINDS:
                 event["promise"] = _promise(row)
@@ -179,7 +180,7 @@ def _documents(conn, po_number: str, partner_id: str,
     return out
 
 
-def _carries(row) -> Dict[str, str]:
+def _carries(row, po_number: str) -> Dict[str, str]:
     """Which business document a sent or received set is (#273).
 
     In the names the business events beside it use, so a reader can match
@@ -194,7 +195,7 @@ def _carries(row) -> Dict[str, str]:
     """
     if row["kind"] in reconcile.ACKNOWLEDGMENT_KINDS:
         return {}
-    carries = {"order": row["reference"]}
+    carries = {"order": po_number}
     if row["kind"] == schema.DESPATCH:
         carries["shipment"] = row["shipment_id"]
     elif row["kind"] == schema.INVOICE:

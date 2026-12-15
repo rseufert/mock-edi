@@ -1149,7 +1149,9 @@ order it names, and `/_mock/orders/<po>/timeline` shows the whole exchange
 from the order going out. The receipt lists these under `filed`. A document
 naming an order the mock never placed with that supplier is **rejected** in
 the 997 or CONTRL, at the element holding the order number: with no order
-there is nothing to hold it against. A supplier's 850 is refused as a
+there is nothing to hold it against. An 856 or DESADV for goods of several
+orders is filed under each, with the items that are its own, or refused whole
+if one of them was never placed. A supplier's 850 is refused as a
 customer's 855 is, as the wrong document for the relationship.
 
 ### Where a supplier disagrees
