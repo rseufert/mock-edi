@@ -877,10 +877,14 @@ AK9 = Segment("AK9", "Functional Group Response Trailer", (
 INTERCHANGE_NOTE_CODES = {  # I18, in TA105
     "000": "No error",
     "001": "The Interchange Control Number in the Header and Trailer Do Not Match",
+    "002": "This Standard as Noted in the Control Standards Identifier is Not Supported",
+    "003": "This Version of the Controls is Not Supported",
+    "004": "The Segment Terminator is Invalid",
     "005": "Invalid Interchange ID Qualifier for Sender",
     "006": "Invalid Interchange Sender ID",
     "007": "Invalid Interchange ID Qualifier for Receiver",
     "008": "Invalid Interchange Receiver ID",
+    "009": "Unknown Interchange Receiver ID",
     "010": "Invalid Authorization Information Qualifier Value",
     "011": "Invalid Authorization Information Value",
     "012": "Invalid Security Information Qualifier Value",
@@ -893,9 +897,11 @@ INTERCHANGE_NOTE_CODES = {  # I18, in TA105
     "019": "Invalid Acknowledgment Requested Value",
     "020": "Invalid Test Indicator Value",
     "021": "Invalid Number of Included Groups Value",
+    "022": "Invalid Control Structure",
     "023": "Improper (Premature) End-of-File (Transmission)",
     "024": "Invalid Interchange Content",
     "025": "Duplicate Interchange Control Number",
+    "026": "Invalid Data Element Separator",
     "027": "Invalid Component Element Separator",
 }
 

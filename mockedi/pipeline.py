@@ -116,8 +116,13 @@ class Receipt:
     # `change_requests`: what arrived, kept until there is somewhere to answer.
     refused_orders: Dict[str, Any] = field(default_factory=dict)
 
+    # An interchange whose whole content is a partner's TA1, read (#360).
+    interchange_acknowledged: bool = False
+
     @property
     def accepted(self) -> bool:
+        if self.interchange_acknowledged:
+            return self.ok
         return self.ok and bool(self.report) and self.report.accepted > 0
 
 
@@ -502,6 +507,24 @@ class Pipeline:
                 # for the mock to act on.
                 for result in reconcile.apply(self.conn, partner["id"], dialect,
                                               message, interchange.control):
+                    receipt.acknowledged.append({
+                        "code": result.code, "control": result.control,
+                        "groupControl": result.group_control,
+                        "status": result.status, "verdict": result.verdict,
+                        "note": result.note, "matched": result.matched,
+                        "document": result.document_id,
+                        "reference": result.reference,
+                    })
+
+        if (dialect == "X12" and not interchange.groups
+                and not report.interchange_rejected):
+            # A TA1 travels with no group round it, so the loop above never
+            # meets it: it is read here, against the interchange it names.
+            for item in interchange.preamble:
+                if item.tag != "TA1":
+                    continue
+                receipt.interchange_acknowledged = True
+                for result in reconcile.apply_ta1(self.conn, partner["id"], item):
                     receipt.acknowledged.append({
                         "code": result.code, "control": result.control,
                         "groupControl": result.group_control,

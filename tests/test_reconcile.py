@@ -12,7 +12,7 @@ from mockedi import edifact, x12
 
 from mockedi.envelope import seg
 
-from support import (ACME, EURODIS, MockServerCase, _next_control, acknowledge,
+from support import (ACME, EURODIS, MockServerCase, _next_control, acknowledge, as2_headers,
                      edifact_order, parse, x12_order)
 
 
@@ -231,6 +231,73 @@ class AcknowledgingAWholeInterchangeAtOnce(MockServerCase):
     def test_uci_four_rejects_them(self):
         self.uci_only("INVOIC", "4")
         self.assertEqual(self.status("INVOIC"), "rejected")
+
+
+class AcknowledgingWithATA1(MockServerCase):
+    """#360: a partner's TA1, alone in its interchange."""
+
+    def setUp(self):
+        super().setUp()
+        self.send(x12_order("PO-TA1"))
+        self.documents = {row["code"]: parse(row["payload"])
+                          for row in self.mailbox(ACME, leave=False)}
+
+    def ta1_text(self, code, verdict, note="000"):
+        sent = self.documents[code]
+        control = _next_control(9)
+        envelope = x12.wrap([], ACME, "MOCKEDI", control, "", "")
+        envelope.groups = []
+        return x12.render(envelope, preamble=[
+            seg("TA1", sent.control.rjust(9, "0"), sent.date, sent.time, verdict, note)])
+
+    def ta1(self, code, verdict, note="000"):
+        return self.send(self.ta1_text(code, verdict, note))
+
+    def test_over_as2_the_receipt_says_processed(self):
+        status, _headers, body = self.request(
+            "POST", "/as2", self.ta1_text("855", "A"), headers=as2_headers(), raw=True)
+        self.assertEqual(status, 200)
+        self.assertIn("MDN-sent-automatically; processed", body.decode())
+        self.assertNotIn("Error", body.decode())
+
+    def status(self, code):
+        _status, _headers, rows = self.get(
+            "/_mock/documents?direction=out&code=" + code)
+        return rows[0]["ack_status"]
+
+    def test_an_accepting_ta1_is_accepted(self):
+        answer = self.ta1("855", "A")
+        self.assertTrue(answer["accepted"], answer)
+        # The envelope was read; whether the 855 inside was is the 997's to say.
+        self.assertEqual(self.status("855"), "")
+
+    def test_a_rejecting_ta1_rejects_what_its_interchange_carried(self):
+        answer = self.ta1("855", "R", "022")
+        self.assertTrue(answer["accepted"], answer)
+        self.assertEqual([(a["code"], a["status"], a["matched"])
+                          for a in answer["acknowledged"]],
+                         [("855", "rejected", True)])
+        self.assertEqual(self.status("855"), "rejected")
+        self.assertIn("022 Invalid Control Structure",
+                      self.get("/_mock/documents?direction=out&code=855")[2][0]["ack_note"])
+        _status, _headers, rows = self.get("/_mock/unacknowledged")
+        self.assertNotIn("855", [row["code"] for row in rows])
+
+    def test_a_ta104_that_is_not_a_e_or_r_rejects_nothing(self):
+        for verdict in ("M", "X", "a", ""):
+            with self.subTest(verdict=verdict):
+                answer = self.ta1("855", verdict)
+                self.assertIn("no verdict", answer["acknowledged"][0]["note"])
+                self.assertEqual(self.status("855"), "")
+
+    def test_one_for_an_interchange_never_sent_is_kept_unmatched(self):
+        control = _next_control(9)
+        envelope = x12.wrap([], ACME, "MOCKEDI", control, "", "")
+        envelope.groups = []
+        answer = self.send(x12.render(envelope, preamble=[
+            seg("TA1", "999999998", "260101", "1200", "R", "022")]))
+        self.assertTrue(answer["accepted"], answer)
+        self.assertEqual([a["matched"] for a in answer["acknowledged"]], [False])
 
 
 class AcknowledgingAnEdifactDocument(MockServerCase):
