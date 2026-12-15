@@ -107,6 +107,17 @@ class Refusals(MockServerCase):
         self.assertIn("unexpected-processing-error", text)
         self.assertIn("SOMEONE-ELSE", text)
 
+    def test_an_as2_from_that_is_not_the_interchanges_sender_is_refused(self):
+        """It was processed, and the receipt went to the other name (#361)."""
+        _status, _h, body = self.request(
+            "POST", "/as2", x12_order("PO-WHO"),
+            headers=as2_headers(sender="SOMEBODY-ELSE"), raw=True)
+        text = body.decode()
+        self.assertIn("unexpected-processing-error", text)
+        self.assertIn("AS2-From is 'SOMEBODY-ELSE'", text)
+        _s, _h, orders = self.get("/_mock/orders")
+        self.assertNotIn("PO-WHO", [o.get("po_number") for o in orders])
+
     def test_an_unregistered_sender_is_refused_by_name(self):
         _status, _h, body = self.request(
             "POST", "/as2", x12_order("PO-STRANGER", sender="STRANGER"),

@@ -65,6 +65,7 @@ def as2_inbound(h) -> Tuple[int, int]:
     mic = as2.mic(body, inbound.micalg) if body else ""
     receipts = h.mock.pipeline.receive(
         body, transport="as2", message_id=inbound.message_id, mic=mic,
+        as2_from=inbound.sender,
         charset=charsets.from_content_type(h.headers.get("Content-Type", "")))
     if not any(receipt.ok for receipt in receipts):
         return _mdn(h, inbound, body, as2.ERROR, receipts[0].error)

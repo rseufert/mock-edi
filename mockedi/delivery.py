@@ -269,13 +269,20 @@ class Courier:
                 _finish(conn, outbound_id, "failed", partner["as2_url"],
                         "the partner answered HTTP %d" % status)
                 return False
-            note = "delivered"
+            note, wrong = "delivered", ""
             if response:
                 fields = as2.parse_mdn(response)
                 if fields.get("Disposition"):
                     note = "MDN: %s" % fields["Disposition"]
                     _record_mdn(conn, partner["id"], "in", row["message_id"],
                                 fields, response.decode("utf-8", "replace"))
+                    wrong = _receipt_fault(fields, body)
+            if wrong:
+                # The partner's receipt says it did not take it, or took
+                # something other than what was sent: not delivered (#361).
+                _finish(conn, outbound_id, "failed", partner["as2_url"],
+                        "%s; %s" % (note, wrong))
+                return False
             _finish(conn, outbound_id, "delivered", partner["as2_url"], note)
         return True
 
@@ -306,6 +313,29 @@ class Courier:
         if not ok:
             self.failures.append("mdn %d: %s" % (mdn_id, note))
         return ok
+
+
+def _receipt_fault(fields: Dict[str, str], body: bytes) -> str:
+    """Why a partner's MDN does not confirm delivery, or "".
+
+    RFC 4130: the disposition is `processed` for success, and
+    `processed/warning` still is; `processed/error` and `failed` are not. The
+    `Received-Content-MIC` is the digest of what the partner received, in the
+    algorithm it names, and has to be the digest of what was sent.
+    """
+    disposition = fields.get("Disposition", "")
+    outcome = disposition.split(";", 1)[1].strip().lower() if ";" in disposition else ""
+    if not (outcome == "processed" or outcome.startswith("processed/warning")):
+        return "the receipt does not say processed"
+    said = fields.get("Received-Content-MIC", "")
+    if said:
+        digest, _sep, algorithm = said.partition(",")
+        algorithm = algorithm.strip() or as2.DEFAULT_MIC_ALGORITHM
+        if (algorithm.lower() in as2.MIC_ALGORITHMS
+                and digest.strip() != as2.mic(body, algorithm)):
+            return ("the receipt's Received-Content-MIC is %s, and what was sent "
+                    "digests to %s" % (said, as2.received_content_mic(body, algorithm)))
+    return ""
 
 
 def _post(url: str, headers: Dict[str, str], body: bytes, timeout: float):

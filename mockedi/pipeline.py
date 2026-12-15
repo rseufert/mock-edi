@@ -308,7 +308,7 @@ class Pipeline:
 
     def receive(self, payload: bytes, transport: str = "http",
                 message_id: str = "", mic: str = "",
-                charset: str = "") -> List[Receipt]:
+                charset: str = "", as2_from: str = "") -> List[Receipt]:
         """Read every interchange in the payload and queue the answers.
 
         One receipt per interchange, in the order they arrived. A payload
@@ -328,7 +328,7 @@ class Pipeline:
         try:
             with self.conn.atomic():
                 receipts = self._receive_all(payload, transport, message_id, mic,
-                                             charset)
+                                             charset, as2_from)
         finally:
             self.on_release = notify
         if notify is not None and released:
@@ -336,7 +336,7 @@ class Pipeline:
         return receipts
 
     def _receive_all(self, payload: bytes, transport: str, message_id: str,
-                     mic: str, charset: str = "") -> List[Receipt]:
+                     mic: str, charset: str = "", as2_from: str = "") -> List[Receipt]:
         """Cut the payload into interchanges, then read each in its own charset.
 
         `charset` is what the transport said - HTTP's Content-Type - and only
@@ -363,12 +363,13 @@ class Pipeline:
             raw = part.encode(charsets.BYTES)
             declared = charsets.declared(dialect, raw, charset)
             out.append(self._receive(charsets.decode(raw, declared), dialect,
-                                     transport, message_id, mic, raw, declared))
+                                     transport, message_id, mic, raw, declared,
+                                     as2_from))
         return out
 
     def _receive(self, text: str, dialect: str, transport: str,
                  message_id: str, mic: str, raw: Optional[bytes] = None,
-                 charset: str = "") -> Receipt:
+                 charset: str = "", as2_from: str = "") -> Receipt:
         try:
             interchange = (x12.parse(text) if dialect == "X12"
                            else edifact.parse(text))
@@ -387,6 +388,14 @@ class Pipeline:
                            control=interchange.control,
                            error="the interchange is addressed to %r, this mock is %r"
                                  % (interchange.receiver, self.config.as2_id))
+        if as2_from and as2_from.strip() != interchange.sender:
+            # A partner's AS2 id is its interchange id here, as the receipts
+            # the mock sends say. One that is not is somebody else posting in
+            # that partner's name, and the receipt would go to them (#361).
+            return Receipt(ok=False, dialect=dialect, partner=partner["id"],
+                           control=interchange.control,
+                           error="AS2-From is %r, but the interchange is from %r"
+                                 % (as2_from.strip(), interchange.sender))
 
         # Before it is stored, or it would find itself.
         faults = self._duplicate_fault(partner["id"], interchange)

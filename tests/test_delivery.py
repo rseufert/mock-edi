@@ -11,6 +11,7 @@ sys.path.insert(0, HERE)
 
 import sqlite3
 
+from mockedi import as2  # noqa: E402
 from support import ACME, FileDatabaseCase, MockServerCase, as2_headers, parse, x12_order
 
 
@@ -18,24 +19,33 @@ class Listener(BaseHTTPRequestHandler):
     """A trading partner's AS2 endpoint, as small as one can be."""
     received = []
     reply_status = 200
-    reply_body = (b"Reporting-UA: partner\r\n"
-                  b"Disposition: automatic-action/MDN-sent-automatically; processed\r\n")
+    PROCESSED = (b"Reporting-UA: partner\r\n"
+                 b"Disposition: automatic-action/MDN-sent-automatically; processed\r\n")
+    reply_body = PROCESSED
+    # A Received-Content-MIC to add: "right" digests what arrived, or a text.
+    reply_mic = ""
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length)
+        reply = Listener.reply_body
+        if Listener.reply_mic:
+            said = (as2.received_content_mic(raw, "sha1") if Listener.reply_mic == "right"
+                    else Listener.reply_mic)
+            reply += b"Received-Content-MIC: " + said.encode() + b"\r\n"
         Listener.received.append({
             # Kept as the parsed message, not a dict: HTTP header names are
             # case-insensitive and a plain dict is not, which would make this
             # listener stricter than a real one.
             "headers": self.headers,
             "names": list(self.headers.keys()),
-            "body": self.rfile.read(length).decode("utf-8", "replace"),
+            "body": raw.decode("utf-8", "replace"),
         })
         self.send_response(Listener.reply_status)
         self.send_header("Content-Type", "multipart/report")
-        self.send_header("Content-Length", str(len(Listener.reply_body)))
+        self.send_header("Content-Length", str(len(reply)))
         self.end_headers()
-        self.wfile.write(Listener.reply_body)
+        self.wfile.write(reply)
 
     def log_message(self, *args):
         pass
@@ -65,6 +75,7 @@ class DeliveryToAPartner(MockServerCase):
         super().setUp()
         Listener.received = []
         Listener.reply_status = 200
+        Listener.reply_body, Listener.reply_mic = Listener.PROCESSED, ""
         self.url = "http://127.0.0.1:%d/as2" % self.listener_port
         self.patch("/_mock/partners/" + ACME, {"as2_url": self.url})
 
@@ -123,6 +134,35 @@ class DeliveryToAPartner(MockServerCase):
         _s, _h, rows = self.get("/_mock/outbox")
         self.assertTrue(all(row["status"] == "failed" for row in rows))
         self.assertIn("503", rows[0]["note"])
+
+    def test_a_receipt_that_says_failed_leaves_the_document_failed(self):
+        """It was `delivered`, with no error (#361)."""
+        Listener.reply_body = (b"Disposition: automatic-action/MDN-sent-automatically; "
+                               b"failed/Failure: unsupported format\r\n")
+        self.deliver()
+        _s, _h, rows = self.get("/_mock/outbox")
+        self.assertTrue(all(row["status"] == "failed" for row in rows), rows)
+        self.assertIn("does not say processed", rows[0]["note"])
+
+    def test_a_receipt_with_a_processing_error_is_not_delivery_either(self):
+        Listener.reply_body = (b"Disposition: automatic-action/MDN-sent-automatically; "
+                               b"processed/Error: unexpected-processing-error\r\n")
+        self.deliver()
+        _s, _h, rows = self.get("/_mock/outbox")
+        self.assertTrue(all(row["status"] == "failed" for row in rows), rows)
+
+    def test_a_receipt_for_something_else_is_not_delivery(self):
+        Listener.reply_mic = "AAAAAAAAAAAAAAAAAAAAAAAAAAA=, sha1"
+        self.deliver()
+        _s, _h, rows = self.get("/_mock/outbox")
+        self.assertTrue(all(row["status"] == "failed" for row in rows), rows)
+        self.assertIn("Received-Content-MIC", rows[0]["note"])
+
+    def test_a_receipt_with_the_right_mic_is_delivery(self):
+        Listener.reply_mic = "right"
+        self.deliver()
+        _s, _h, rows = self.get("/_mock/outbox")
+        self.assertTrue(all(row["status"] == "delivered" for row in rows), rows)
 
     def test_a_partner_that_is_not_listening_is_reported_not_raised(self):
         self.patch("/_mock/partners/" + ACME,
