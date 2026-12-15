@@ -980,6 +980,36 @@ class WhatATrailerRepeats(MockServerCase):
         self.assertIn("%s says" % said.header_label, finding.note)
 
 
+class TheIsaValues(unittest.TestCase):
+    """#359: an ISA of the right widths was clean whatever it held."""
+
+    def findings(self, position, value):
+        text = x12_order("PO-ISA-%d" % position)
+        isa, rest = text.split("~", 1)
+        parts = isa.split("*")
+        parts[position] = value
+        report = validate.validate(x12.parse("*".join(parts) + "~" + rest))
+        return [(f.code, f.position) for f in report.interchange_findings if f.tag == "ISA"]
+
+    def test_each_bad_value_is_its_ta1_note_code(self):
+        for position, value, code in ((9, "ABCDEF", "014"), (9, "261399", "014"),
+                                      (10, "2560", "015"), (10, "12AB", "015"),
+                                      (12, "ABCDE", "017"), (12, "0040A", "017"),
+                                      (14, "9", "019"),
+                                      (15, "X", "020")):
+            with self.subTest(position=position, value=value):
+                self.assertEqual(self.findings(position, value), [(code, position)])
+
+    def test_good_values_are_still_clean(self):
+        # ISA12 is any version the standard has, not only the two the mock writes.
+        for position, value in ((9, "260228"), (9, "281231"), (10, "2359"),
+                                (10, "0000"), (12, "00501"), (12, "00400"),
+                                (12, "00200"), (14, "1"), (15, "T"),
+                                (15, "I")):
+            with self.subTest(position=position, value=value):
+                self.assertEqual(self.findings(position, value), [])
+
+
 class TheEnvelopesOwnNumbers(MockServerCase):
     """Two corrections to the envelope entry, from review of #247."""
 
