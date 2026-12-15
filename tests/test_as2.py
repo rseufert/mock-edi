@@ -118,6 +118,15 @@ class Refusals(MockServerCase):
         _s, _h, orders = self.get("/_mock/orders")
         self.assertNotIn("PO-WHO", [o.get("po_number") for o in orders])
 
+    def test_a_message_with_no_as2_from_is_refused(self):
+        headers = as2_headers()
+        del headers["AS2-From"]
+        _status, _h, body = self.request("POST", "/as2", x12_order("PO-NOBODY"),
+                                         headers=headers, raw=True)
+        self.assertIn("AS2-From is missing", body.decode())
+        _s, _h, orders = self.get("/_mock/orders")
+        self.assertNotIn("PO-NOBODY", [o["po_number"] for o in orders])
+
     def test_an_unregistered_sender_is_refused_by_name(self):
         _status, _h, body = self.request(
             "POST", "/as2", x12_order("PO-STRANGER", sender="STRANGER"),
