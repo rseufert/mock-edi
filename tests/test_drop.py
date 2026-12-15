@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -127,6 +128,20 @@ class NotReadingFilesTwice(DirectoryCase):
         self.assertFalse(result["files"][0]["ok"])
         self.assertIn("ISA", result["files"][0]["error"])
         self.assertEqual(self.failed(), ["rubbish.edi"])
+
+    def test_a_fault_in_the_mock_fails_the_file_and_says_so(self):
+        """It was left as `.processing`, listed nowhere (#358)."""
+        self.drop_file("order.edi", x12_order("PO-FAULT"))
+        pipeline = self.httpd.mock.dropbox.pipeline
+        with mock.patch.object(pipeline, "receive", side_effect=TypeError("boom")):
+            result = self.scan()
+        [scanned] = result["files"]
+        self.assertFalse(scanned["ok"])
+        self.assertIn("TypeError: boom", scanned["error"])
+        self.assertEqual(self.failed(), ["order.edi"])
+        self.assertEqual([n for n in os.listdir(DROP) if n.endswith(".processing")], [])
+        status, _h, state = self.get("/_mock/drop")
+        self.assertIn("TypeError", state["lastScan"][0]["error"])
 
     def test_an_unregistered_sender_fails_the_file_rather_than_losing_it(self):
         self.drop_file("stranger.edi", x12_order("PO-X", sender="STRANGER"))
